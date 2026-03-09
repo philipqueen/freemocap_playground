@@ -1,7 +1,7 @@
 from pathlib import Path
 from typing import Union
 
-from anipose_utils import freemocap_anipose
+from freemocap.core_processes.capture_volume_calibration.anipose_camera_calibration import freemocap_anipose
 
 def load_anipose_calibration_toml_from_path(
         camera_calibration_data_toml_path: Union[str, Path],
