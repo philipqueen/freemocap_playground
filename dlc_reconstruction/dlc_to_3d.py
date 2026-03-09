@@ -1,8 +1,11 @@
 
+from datetime import datetime
 from pathlib import Path
 import logging
 import numpy as np
 from typing import List, Optional, Union
+import scipy.signal as signal
+import pandas as pd
 
 from dlc_reconstruction.reconstruction_to_3d.reconstruction import reconstruct_3d
 from dlc_reconstruction.reconstruction_to_3d.visualization import plot_3d_scatter
@@ -14,6 +17,51 @@ from skellymodels.models.tracking_model_info import ModelInfo, MediapipeModelInf
 
 # Configure logger
 logger = logging.getLogger(__name__)
+
+def butter_lowpass_filter(data, cutoff, sampling_rate, order):
+    """ Run a low pass butterworth filter on a single column of data"""
+    nyquist_freq = 0.5*sampling_rate
+    normal_cutoff = cutoff / nyquist_freq
+    # Get the filter coefficients 
+    b, a = signal.butter(order, normal_cutoff, btype='low', analog=False)
+    y = signal.filtfilt(b, a, data)
+    return y
+
+def butterworth_filter_2d_data(cams_frames_markers_xy: np.ndarray) -> np.ndarray:
+    print("Applying butterworth filter to 2d data")
+    output_array = np.zeros_like(cams_frames_markers_xy)
+    for camera in range(cams_frames_markers_xy.shape[0]):
+        for marker in range(cams_frames_markers_xy.shape[2]):
+            for dim in range(cams_frames_markers_xy.shape[3]):
+                output_array[camera, :, marker, dim] = butter_lowpass_filter(
+                    cams_frames_markers_xy[camera, :, marker, dim],
+                    cutoff=4,
+                    sampling_rate=90,
+                    order=4
+                )
+    return output_array
+
+def interpolate_2d_data(cam_frame_marker_xy: np.ndarray, method_to_use = 'linear', order = 3) -> np.ndarray:
+    """ Takes in a 3d skeleton numpy array from freemocap and interpolates missing NaN values"""
+    print(f"number of NaNs to be interpolated: {np.count_nonzero(np.isnan(cam_frame_marker_xy))} out of {np.count_nonzero(cam_frame_marker_xy)} points")
+    interpolated_data = np.zeros_like(cam_frame_marker_xy)
+    for cam in range(cam_frame_marker_xy.shape[0]):
+        skeleton_data=cam_frame_marker_xy[cam, :, :, :]
+        num_frames = skeleton_data.shape[0]
+        num_markers = skeleton_data.shape[1]
+
+        for marker in range(num_markers):
+            this_marker_skel3d_data = skeleton_data[:,marker,:]
+            df = pd.DataFrame(this_marker_skel3d_data)
+            df2 = df.interpolate(method = method_to_use,axis = 0, order = order) #use pandas interpolation methods to fill in missing data
+            # df.interpolate(method=method_to_use, order = 5)
+            this_marker_interpolated_skel3d_array = np.array(df2)
+            #replace the remaining NaN values (the ones that often happen at the start of the recording)
+            this_marker_interpolated_skel3d_array = np.where(np.isfinite(this_marker_interpolated_skel3d_array), this_marker_interpolated_skel3d_array, np.nanmean(this_marker_interpolated_skel3d_array))
+            
+            interpolated_data[cam,:,marker,:] = this_marker_interpolated_skel3d_array
+
+    return interpolated_data
 
 
 def process_recording_session(
@@ -28,6 +76,7 @@ def process_recording_session(
     dlc_confidence_threshold: float = 0.6,
     landmark_names: Optional[List[str]] = None,
     create_visualization: bool = True,
+    prefix: str = "head"
 ) -> np.ndarray:
     """
     Process a recording session from 2D DLC data to 3D reconstruction with optional filtering.
@@ -56,13 +105,13 @@ def process_recording_session(
         path_to_calibration_toml = list(path_to_recording_folder.glob('*calibration.toml'))[0]
     
     # Set default landmark names if not provided
-    if landmark_names is None:
-        landmark_names = [
-            'right_knee',
-            'right_ankle',
-            'right_foot_index',
-            'right_heel',
-        ]
+    # if landmark_names is None:
+    #     landmark_names = [
+    #         'right_knee',
+    #         'right_ankle',
+    #         'right_foot_index',
+    #         'right_heel',
+    #     ]
 
     # Output directory setup
     path_to_output_folder = path_to_recording_folder / 'output_data'
@@ -80,6 +129,12 @@ def process_recording_session(
         path_to_folder_of_dlc_csvs,
         confidence_threshold=dlc_confidence_threshold
     )
+
+    print(f"shape of 2d array: {dlc_2d_array.shape}")
+
+    # dlc_2d_array = interpolate_2d_data(dlc_2d_array)
+
+    # dlc_2d_array = butterworth_filter_2d_data(dlc_2d_array)
     
     # Reconstruct 3D data
     logger.info("Reconstructing 3D data")
@@ -117,16 +172,28 @@ def process_recording_session(
     path_to_save_dlc_data = path_to_output_folder / "dlc"
     path_to_save_dlc_data.mkdir(parents=True, exist_ok=True)
 
-    skeleton.save_out_numpy_data(path_to_save_dlc_data)
-    skeleton.save_out_csv_data(path_to_save_dlc_data)
-    skeleton.save_out_all_data_csv(path_to_save_dlc_data)
-    skeleton.save_out_all_data_parquet(path_to_save_dlc_data)
+    skeleton.save_out_numpy_data(path_to_save_dlc_data, prefix=prefix)
+    skeleton.save_out_csv_data(path_to_save_dlc_data, prefix=prefix)
+    skeleton.save_out_all_data_csv(path_to_save_dlc_data, prefix=prefix)
+    skeleton.save_out_all_data_parquet(path_to_save_dlc_data, prefix=prefix)
 
 
     if create_visualization:
         logger.info("Creating 3D visualization")
         data_dict = {'dlc_data': dlc_3d_array}
         plot_3d_scatter(data_dict)
+
+    with open(path_to_save_dlc_data / f"{prefix}_metadata.txt", "w") as f:
+        f.write(f"Processing time: {datetime.now()}\n")
+        f.write(f"Input data: {path_to_folder_of_dlc_csvs}\n")
+        f.write(f"Calibration toml: {path_to_calibration_toml}\n")
+        f.write(f"Reconstruction yaml: {path_to_dlc_yaml}\n")
+        f.write("Processing parameters:\n")
+        f.write(f"\tUse Skellyforge: {use_skellyforge}\n")
+        f.write(f"\tFilter order: {filter_order}\n")
+        f.write(f"\tCutoff frequency: {cutoff_frequency}\n")
+        f.write(f"\tSample rate: {sampling_rate}\n")
+        f.write(f"\tConfidence threshold: {dlc_confidence_threshold}\n")
     
     return dlc_3d_array
 
@@ -134,16 +201,38 @@ def process_recording_session(
 def main():
 
     logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
+
+    recording_folder = Path(
+        "/home/scholl-lab/ferret_recordings/session_2025-07-11_ferret_757_EyeCamera_P43_E15__1/clips/0m_37s-1m_37s"
+    )
+    path_to_calibration_toml = Path(
+        "/home/scholl-lab/ferret_recordings/session_2025-07-09_ferret_757_EyeCameras_P41_E13/calibration/session_2025-07-09_ferret_757_EyeCameras_P41_E13_camera_calibration.toml"
+    )
     
     process_recording_session(
-        path_to_recording_folder=r'D:\2023-06-07_TF01\1.0_recordings\treadmill_calib\sesh_2023-06-07_12_06_15_TF01_flexion_neutral_trial_1',
-        path_to_dlc_yaml= Path(r"C:\Users\aaron\Documents\GitHub\freemocap_playground\dlc_reconstruction\model_infos\prosthetic_leg.yaml"),
-        use_skellyforge=False,
+        path_to_recording_folder=recording_folder / "mocap_data",
+        path_to_dlc_yaml= Path("dlc_reconstruction/ferret_head_and_spine.yaml"),
+        path_to_calibration_toml=path_to_calibration_toml,
+        path_to_folder_of_dlc_csvs=recording_folder / "mocap_data/dlc_output/head_body_eyecam_retrain_test_v2",
+        use_skellyforge=True,
         filter_order=4,
         cutoff_frequency=7.0,
-        sampling_rate=30.0,
-        dlc_confidence_threshold=.5,
-        create_visualization=True
+        sampling_rate=90.0,
+        dlc_confidence_threshold=0.4,
+        create_visualization=False,
+    )
+    process_recording_session(
+        path_to_recording_folder=recording_folder / "mocap_data",
+        path_to_dlc_yaml=Path("/home/scholl-lab/Documents/git_repos/freemocap_playground/dlc_reconstruction/toy.yaml"),
+        path_to_calibration_toml=path_to_calibration_toml,
+        path_to_folder_of_dlc_csvs=recording_folder / "mocap_data/dlc_output/toy_model_v2",
+        use_skellyforge=True,
+        filter_order=4,
+        cutoff_frequency=7.0,
+        sampling_rate=90.0,
+        dlc_confidence_threshold=0,
+        create_visualization=False,
+        prefix="toy"
     )
 
 
