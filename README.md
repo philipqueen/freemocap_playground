@@ -8,11 +8,12 @@
 
 ### Setup environment 
 1. run `cd dlc_to_3d`
-2. run `uv venv --python 3.10`
-3. run `source .venv/bin/activate`
-4. run `cd ../freemocap`
-5. run `uv pip install -e.`
-6. run `cd ../skellymodels`
-7. run `uv pip install -e.`
-8. run `cd ../dlc_to_3d`
+2. run `git checkout philip/bs` (if that doesn't work, try `git checkout origin/philip/bs`)
+3. run `uv venv --python 3.10`
+4. run `source .venv/bin/activate`
+5. run `cd ../freemocap`
+6. run `uv pip install -e.`
+7. run `cd ../skellymodels`
+8. run `uv pip install -e.`
+9. run `cd ../dlc_to_3d`
 
