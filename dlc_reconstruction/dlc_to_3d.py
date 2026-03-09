@@ -198,16 +198,38 @@ def process_recording_session(
     return dlc_3d_array
 
 
-def main():
-
+if __name__ == "__main__":
+    import sys
     logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
 
-    recording_folder = Path(
+    recording_folder_path = Path(
         "/home/scholl-lab/ferret_recordings/session_2025-07-11_ferret_757_EyeCamera_P43_E15__1/clips/0m_37s-1m_37s"
     )
     path_to_calibration_toml = Path(
         "/home/scholl-lab/ferret_recordings/session_2025-07-09_ferret_757_EyeCameras_P41_E13/calibration/session_2025-07-09_ferret_757_EyeCameras_P41_E13_camera_calibration.toml"
     )
+    skip_toy = False
+
+    if len(sys.argv) >= 3:
+        recording_folder = Path(sys.argv[1])
+        path_to_calibration_toml = Path(sys.argv[2])
+    else:
+        recording_folder = recording_folder_path
+        print(f"Using default directory: {recording_folder}")
+
+    if not recording_folder.exists():
+        print(f"Error: Directory does not exist: {recording_folder}")
+        print("\nUsage: python dlc_to_3d.py [recording_folder] [path_to_calibration_toml] {--skip-toy | -t}")
+        sys.exit(1)
+
+    flags = [a for a in sys.argv[1:] if a.startswith("-")]
+
+    # Process boolean flags
+    for flag in flags:
+        if flag in ("--skip-toy", "-t"):
+            skip_eye = True
+        else:
+            print(f"Warning: unknown flag {flag}")
     
     process_recording_session(
         path_to_recording_folder=recording_folder / "mocap_data",
@@ -221,20 +243,17 @@ def main():
         dlc_confidence_threshold=0.4,
         create_visualization=False,
     )
-    process_recording_session(
-        path_to_recording_folder=recording_folder / "mocap_data",
-        path_to_dlc_yaml=Path("/home/scholl-lab/Documents/git_repos/freemocap_playground/dlc_reconstruction/toy.yaml"),
-        path_to_calibration_toml=path_to_calibration_toml,
-        path_to_folder_of_dlc_csvs=recording_folder / "mocap_data/dlc_output/toy_model_v2",
-        use_skellyforge=True,
-        filter_order=4,
-        cutoff_frequency=7.0,
-        sampling_rate=90.0,
-        dlc_confidence_threshold=0,
-        create_visualization=False,
-        prefix="toy"
-    )
-
-
-if __name__ == '__main__':
-    main()
+    if not skip_toy:
+        process_recording_session(
+            path_to_recording_folder=recording_folder / "mocap_data",
+            path_to_dlc_yaml=Path("/home/scholl-lab/Documents/git_repos/freemocap_playground/dlc_reconstruction/toy.yaml"),
+            path_to_calibration_toml=path_to_calibration_toml,
+            path_to_folder_of_dlc_csvs=recording_folder / "mocap_data/dlc_output/toy_model_v2",
+            use_skellyforge=True,
+            filter_order=4,
+            cutoff_frequency=7.0,
+            sampling_rate=90.0,
+            dlc_confidence_threshold=0,
+            create_visualization=False,
+            prefix="toy"
+        )
