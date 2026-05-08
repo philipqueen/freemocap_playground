@@ -1,4 +1,4 @@
-
+import sys
 from datetime import datetime
 from pathlib import Path
 import logging
@@ -7,12 +7,22 @@ from typing import List, Optional, Union
 import scipy.signal as signal
 import pandas as pd
 
-from dlc_reconstruction.reconstruction_to_3d.reconstruction import reconstruct_3d
-from dlc_reconstruction.reconstruction_to_3d.visualization import plot_3d_scatter
-from dlc_reconstruction.reconstruction_to_3d.postprocessing import process_and_filter_data
-from dlc_reconstruction.reconstruction_to_3d.compile_dlc_csv_to_2d_data import compile_dlc_csvs
 from skellymodels.managers.animal import Animal
 from skellymodels.models.tracking_model_info import ModelInfo, MediapipeModelInfo
+
+try:
+    from dlc_reconstruction.reconstruction_to_3d.reconstruction import reconstruct_3d
+    from dlc_reconstruction.reconstruction_to_3d.visualization import plot_3d_scatter
+    from dlc_reconstruction.reconstruction_to_3d.postprocessing import process_and_filter_data
+    from dlc_reconstruction.reconstruction_to_3d.compile_dlc_csv_to_2d_data import compile_dlc_csvs
+except ImportError:
+    base_package_path = Path(__file__).parent.parent
+    print(f"adding base_package_path: {base_package_path} : to sys.path")
+    sys.path.insert(0, str(base_package_path))  # add parent directory to sys.path
+    from dlc_reconstruction.reconstruction_to_3d.reconstruction import reconstruct_3d
+    from dlc_reconstruction.reconstruction_to_3d.visualization import plot_3d_scatter
+    from dlc_reconstruction.reconstruction_to_3d.postprocessing import process_and_filter_data
+    from dlc_reconstruction.reconstruction_to_3d.compile_dlc_csv_to_2d_data import compile_dlc_csvs
 
 
 # Configure logger
@@ -209,6 +219,7 @@ if __name__ == "__main__":
         "/home/scholl-lab/ferret_recordings/session_2025-07-09_ferret_757_EyeCameras_P41_E13/calibration/session_2025-07-09_ferret_757_EyeCameras_P41_E13_camera_calibration.toml"
     )
     skip_toy = False
+    validation = False
 
     if len(sys.argv) >= 3:
         recording_folder = Path(sys.argv[1])
@@ -228,12 +239,29 @@ if __name__ == "__main__":
     for flag in flags:
         if flag in ("--skip-toy", "-t"):
             skip_eye = True
+        if flag in ("--validation", "-v"):
+            validation = True
         else:
             print(f"Warning: unknown flag {flag}")
+
+    if validation:
+        process_recording_session(
+            path_to_recording_folder=recording_folder / "mocap_data",
+            path_to_dlc_yaml= Path("/home/scholl-lab/Documents/git_repos/dlc_to_3d/dlc_reconstruction/ferret_head_only.yaml"),
+            path_to_calibration_toml=path_to_calibration_toml,
+            path_to_folder_of_dlc_csvs=recording_folder / "mocap_data/dlc_output/error_measurement_model",
+            use_skellyforge=True,
+            filter_order=4,
+            cutoff_frequency=7.0,
+            sampling_rate=90.0,
+            dlc_confidence_threshold=0.4,
+            create_visualization=False,
+        )
+        sys.exit(0)
     
     process_recording_session(
         path_to_recording_folder=recording_folder / "mocap_data",
-        path_to_dlc_yaml= Path("dlc_reconstruction/ferret_head_and_spine.yaml"),
+        path_to_dlc_yaml= Path("/home/scholl-lab/Documents/git_repos/dlc_to_3d/dlc_reconstruction/ferret_head_and_spine.yaml"),
         path_to_calibration_toml=path_to_calibration_toml,
         path_to_folder_of_dlc_csvs=recording_folder / "mocap_data/dlc_output/head_body_eyecam_retrain_test_v2",
         use_skellyforge=True,
