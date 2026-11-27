@@ -208,80 +208,99 @@ def process_recording_session(
     return dlc_3d_array
 
 
+LAB_REPO_PATH = Path("/home/scholl-lab/Documents/git_repos/dlc_to_3d")
+LAB_PLAYGROUND_PATH = Path("/home/scholl-lab/Documents/git_repos/freemocap_playground")
+
+
+def build_argument_parser():
+    import argparse
+
+    parser = argparse.ArgumentParser(
+        description="Triangulate DLC 2D output to 3D and filter it with SkellyForge."
+    )
+    parser.add_argument(
+        "recording_folder",
+        nargs="?",
+        type=Path,
+        default=Path("/home/scholl-lab/ferret_recordings/session_2025-07-11_ferret_757_EyeCamera_P43_E15__1/clips/0m_37s-1m_37s"),
+        help="Recording folder (the one containing mocap_data/)",
+    )
+    parser.add_argument(
+        "calibration_toml",
+        nargs="?",
+        type=Path,
+        default=Path("/home/scholl-lab/ferret_recordings/session_2025-07-09_ferret_757_EyeCameras_P41_E13/calibration/session_2025-07-09_ferret_757_EyeCameras_P41_E13_camera_calibration.toml"),
+        help="Calibration toml",
+    )
+
+    # Which models to run
+    parser.add_argument("--skip-toy", "-t", action="store_true", help="Don't triangulate the toy model")
+    parser.add_argument("--validation", "-v", action="store_true", help="Only triangulate the validation (head-only) model")
+
+    # Filtering, shared by all models
+    parser.add_argument("--no-skellyforge", dest="use_skellyforge", action="store_false", help="Skip SkellyForge filtering")
+    parser.add_argument("--filter-order", type=int, default=4, help="Butterworth order (applied with filtfilt)")
+    parser.add_argument("--cutoff-frequency", type=float, default=15.0, help="Butterworth cutoff in Hz")
+    parser.add_argument("--sampling-rate", type=float, default=90.0, help="Mocap frame rate in Hz")
+    parser.add_argument("--create-visualization", action="store_true", help="Show a 3D scatter plot of the output")
+
+    # Per-model inputs; DLC folders are relative to <recording_folder>/mocap_data/dlc_output
+    parser.add_argument("--head-yaml", type=Path, default=LAB_REPO_PATH / "dlc_reconstruction/ferret_head_and_spine.yaml")
+    parser.add_argument("--head-dlc-folder", default="head_body_eyecam_retrain_test_v2")
+    parser.add_argument("--head-confidence-threshold", type=float, default=0.4)
+    parser.add_argument("--toy-yaml", type=Path, default=LAB_PLAYGROUND_PATH / "dlc_reconstruction/toy.yaml")
+    parser.add_argument("--toy-dlc-folder", default="toy_model_v2")
+    parser.add_argument("--toy-confidence-threshold", type=float, default=0.0)
+    parser.add_argument("--validation-yaml", type=Path, default=LAB_REPO_PATH / "dlc_reconstruction/ferret_head_only.yaml")
+    parser.add_argument("--validation-dlc-folder", default="error_measurement_model")
+    parser.add_argument("--validation-confidence-threshold", type=float, default=0.4)
+    return parser
+
+
 if __name__ == "__main__":
     import sys
     logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
 
-    recording_folder_path = Path(
-        "/home/scholl-lab/ferret_recordings/session_2025-07-11_ferret_757_EyeCamera_P43_E15__1/clips/0m_37s-1m_37s"
-    )
-    path_to_calibration_toml = Path(
-        "/home/scholl-lab/ferret_recordings/session_2025-07-09_ferret_757_EyeCameras_P41_E13/calibration/session_2025-07-09_ferret_757_EyeCameras_P41_E13_camera_calibration.toml"
-    )
-    skip_toy = False
-    validation = False
+    args = build_argument_parser().parse_args()
 
-    if len(sys.argv) >= 3:
-        recording_folder = Path(sys.argv[1])
-        path_to_calibration_toml = Path(sys.argv[2])
-    else:
-        recording_folder = recording_folder_path
-        print(f"Using default directory: {recording_folder}")
-
-    if not recording_folder.exists():
-        print(f"Error: Directory does not exist: {recording_folder}")
-        print("\nUsage: python dlc_to_3d.py [recording_folder] [path_to_calibration_toml] {--skip-toy | -t}")
+    if not args.recording_folder.exists():
+        print(f"Error: Directory does not exist: {args.recording_folder}")
         sys.exit(1)
 
-    flags = [a for a in sys.argv[1:] if a.startswith("-")]
+    mocap_data_folder = args.recording_folder / "mocap_data"
+    dlc_output_folder = mocap_data_folder / "dlc_output"
+    shared_parameters = dict(
+        path_to_recording_folder=mocap_data_folder,
+        path_to_calibration_toml=args.calibration_toml,
+        use_skellyforge=args.use_skellyforge,
+        filter_order=args.filter_order,
+        cutoff_frequency=args.cutoff_frequency,
+        sampling_rate=args.sampling_rate,
+        create_visualization=args.create_visualization,
+    )
 
-    # Process boolean flags
-    for flag in flags:
-        if flag in ("--skip-toy", "-t"):
-            skip_eye = True
-        if flag in ("--validation", "-v"):
-            validation = True
-        else:
-            print(f"Warning: unknown flag {flag}")
-
-    if validation:
+    if args.validation:
         process_recording_session(
-            path_to_recording_folder=recording_folder / "mocap_data",
-            path_to_dlc_yaml= Path("/home/scholl-lab/Documents/git_repos/dlc_to_3d/dlc_reconstruction/ferret_head_only.yaml"),
-            path_to_calibration_toml=path_to_calibration_toml,
-            path_to_folder_of_dlc_csvs=recording_folder / "mocap_data/dlc_output/error_measurement_model",
-            use_skellyforge=True,
-            filter_order=4,
-            cutoff_frequency=7.0,
-            sampling_rate=90.0,
-            dlc_confidence_threshold=0.4,
-            create_visualization=False,
+            path_to_dlc_yaml=args.validation_yaml,
+            path_to_folder_of_dlc_csvs=dlc_output_folder / args.validation_dlc_folder,
+            dlc_confidence_threshold=args.validation_confidence_threshold,
+            prefix="head",
+            **shared_parameters,
         )
         sys.exit(0)
-    
+
     process_recording_session(
-        path_to_recording_folder=recording_folder / "mocap_data",
-        path_to_dlc_yaml= Path("/home/scholl-lab/Documents/git_repos/dlc_to_3d/dlc_reconstruction/ferret_head_and_spine.yaml"),
-        path_to_calibration_toml=path_to_calibration_toml,
-        path_to_folder_of_dlc_csvs=recording_folder / "mocap_data/dlc_output/head_body_eyecam_retrain_test_v2",
-        use_skellyforge=True,
-        filter_order=4,
-        cutoff_frequency=7.0,
-        sampling_rate=90.0,
-        dlc_confidence_threshold=0.4,
-        create_visualization=False,
+        path_to_dlc_yaml=args.head_yaml,
+        path_to_folder_of_dlc_csvs=dlc_output_folder / args.head_dlc_folder,
+        dlc_confidence_threshold=args.head_confidence_threshold,
+        prefix="head",
+        **shared_parameters,
     )
-    if not skip_toy:
+    if not args.skip_toy:
         process_recording_session(
-            path_to_recording_folder=recording_folder / "mocap_data",
-            path_to_dlc_yaml=Path("/home/scholl-lab/Documents/git_repos/freemocap_playground/dlc_reconstruction/toy.yaml"),
-            path_to_calibration_toml=path_to_calibration_toml,
-            path_to_folder_of_dlc_csvs=recording_folder / "mocap_data/dlc_output/toy_model_v2",
-            use_skellyforge=True,
-            filter_order=4,
-            cutoff_frequency=7.0,
-            sampling_rate=90.0,
-            dlc_confidence_threshold=0,
-            create_visualization=False,
-            prefix="toy"
+            path_to_dlc_yaml=args.toy_yaml,
+            path_to_folder_of_dlc_csvs=dlc_output_folder / args.toy_dlc_folder,
+            dlc_confidence_threshold=args.toy_confidence_threshold,
+            prefix="toy",
+            **shared_parameters,
         )
